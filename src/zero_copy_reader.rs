@@ -5,6 +5,7 @@ use crate::core::{CoreReader, ReadResult};
 use crate::error::{self, Error, ErrorKind};
 use crate::reader::ReaderBuilder;
 use crate::records::{ByteRecord, ZeroCopyByteRecord};
+use crate::select::{Selection, Selector};
 use crate::splitter::SplitterBuilder;
 use crate::utils::trim_bom;
 
@@ -212,6 +213,20 @@ impl<R: Read> ZeroCopyReader<R> {
         self.on_first_read()?;
 
         Ok(&self.byte_headers)
+    }
+
+    /// Attempt to select the desired columns.
+    pub fn select(&mut self, selector: &Selector) -> error::Result<Selection> {
+        let has_headers = self.has_headers;
+        let headers = self.byte_headers()?;
+        selector.select(headers, has_headers)
+    }
+
+    /// Attempt to select the desired column.
+    pub fn select_one(&mut self, selector: &Selector) -> error::Result<usize> {
+        let has_headers = self.has_headers;
+        let headers = self.byte_headers()?;
+        selector.select_one(headers, has_headers)
     }
 
     /// Returns whether this reader has been configured to interpret the first

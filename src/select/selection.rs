@@ -4,7 +4,33 @@ use std::slice::Iter;
 
 type IndicesIter<'a> = Copied<Iter<'a, usize>>;
 
+pub trait ContainsIndex {
+    fn contains_index(&self, index: &usize) -> bool;
+}
+
+impl ContainsIndex for usize {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self == index
+    }
+}
+
+impl ContainsIndex for &[usize] {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self.contains(index)
+    }
+}
+
+impl ContainsIndex for &Selection {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self.contains(index)
+    }
+}
+
 /// A aligned selection of column indices.
+#[derive(Clone)]
 pub struct Selection {
     indices: Vec<usize>,
     alignment: usize,
@@ -23,8 +49,11 @@ impl Selection {
     }
 
     /// Create a full selection having all indices in the 0..len range but the given one.
-    pub fn without(i: usize, len: usize) -> Self {
-        Self::new((0..len).filter(|j| i != *j).collect(), len)
+    pub fn without<T: ContainsIndex>(indices: T, len: usize) -> Self {
+        Self::new(
+            (0..len).filter(|i| !indices.contains_index(i)).collect(),
+            len,
+        )
     }
 
     /// Return a new selection that is the inverse of the current one, i.e.
@@ -121,8 +150,23 @@ impl Selection {
     }
 
     #[inline]
+    pub fn contains(&self, index: &usize) -> bool {
+        self.indices.contains(index)
+    }
+
+    #[inline]
+    pub fn subtract<T: ContainsIndex>(&mut self, other: T) {
+        self.indices.retain(|i| !other.contains_index(i));
+    }
+
+    #[inline]
     pub fn into_inner(self) -> Vec<usize> {
         self.indices
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[usize] {
+        &self.indices
     }
 }
 
@@ -133,6 +177,13 @@ impl<'a> IntoIterator for &'a Selection {
     #[inline(always)]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl Extend<usize> for Selection {
+    #[inline(always)]
+    fn extend<I: IntoIterator<Item = usize>>(&mut self, iter: I) {
+        self.indices.extend(iter);
     }
 }
 
