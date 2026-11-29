@@ -107,6 +107,20 @@ impl Selection {
         });
     }
 
+    pub fn has_duplicates(&self) -> bool {
+        let mut seen = Vec::with_capacity(self.len());
+
+        for i in self.indices.iter() {
+            if !seen.contains(i) {
+                seen.push(*i);
+            } else {
+                return true;
+            }
+        }
+
+        false
+    }
+
     #[inline]
     pub fn select<'a, 'b, T: 'b + ?Sized>(
         &'a self,
