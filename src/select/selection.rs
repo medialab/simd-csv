@@ -2,6 +2,8 @@ use std::iter::Copied;
 use std::ops::Index;
 use std::slice::Iter;
 
+use super::SelectedColumn;
+
 type IndicesIter<'a> = Copied<Iter<'a, usize>>;
 
 pub trait ContainsIndex {
@@ -30,17 +32,25 @@ impl ContainsIndex for &Selection {
 }
 
 /// A aligned selection of column indices.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Selection {
     indices: Vec<usize>,
     alignment: usize,
 }
 
 impl Selection {
-    pub(crate) fn new(indices: Vec<usize>, alignment: usize) -> Self {
+    pub fn new(indices: Vec<usize>, alignment: usize) -> Self {
         debug_assert!(indices.iter().all(|i| *i < alignment));
 
         Self { indices, alignment }
+    }
+
+    /// Create an empty selection with given alignement
+    pub fn empty(alignment: usize) -> Self {
+        Self {
+            indices: Vec::new(),
+            alignment,
+        }
     }
 
     /// Create a full selection having all indices in the 0..len range.
@@ -49,11 +59,25 @@ impl Selection {
     }
 
     /// Create a full selection having all indices in the 0..len range but the given one.
-    pub fn without<T: ContainsIndex>(indices: T, len: usize) -> Self {
+    pub fn without<T: ContainsIndex>(indices: T, alignment: usize) -> Self {
         Self::new(
-            (0..len).filter(|i| !indices.contains_index(i)).collect(),
-            len,
+            (0..alignment)
+                .filter(|i| !indices.contains_index(i))
+                .collect(),
+            alignment,
         )
+    }
+
+    /// Returns `None` if some of the given columns are missing.
+    pub fn from_selected_columns(columns: &[SelectedColumn], alignment: usize) -> Option<Self> {
+        columns
+            .iter()
+            .map(|col| match col {
+                SelectedColumn::Existing(i) => Some(*i),
+                SelectedColumn::Missing(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|indices| Self { indices, alignment })
     }
 
     /// Return a new selection that is the inverse of the current one, i.e.
@@ -138,6 +162,11 @@ impl Selection {
     }
 
     #[inline]
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.indices.iter_mut()
+    }
+
+    #[inline]
     pub fn indexed_mask(&self) -> Vec<Option<usize>> {
         let mut mask = vec![None; self.alignment];
 
@@ -181,6 +210,16 @@ impl Selection {
     #[inline]
     pub fn as_slice(&self) -> &[usize] {
         &self.indices
+    }
+
+    #[inline]
+    pub fn push(&mut self, index: usize) {
+        self.indices.push(index);
+    }
+
+    #[inline]
+    pub fn insert(&mut self, pos: usize, index: usize) {
+        self.indices.insert(pos, index);
     }
 }
 
