@@ -10,13 +10,18 @@
 ///     - added negative indexing
 ///     - added wildcard selection
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::convert::TryFrom;
 use std::fmt;
 use std::str::FromStr;
 
 use super::selection::Selection;
 use crate::error::{Error, ErrorKind};
+
+#[derive(Clone, Debug)]
+pub enum SelectedColumn {
+    Existing(usize),
+    Missing(String),
+}
 
 /// A parsed selector that can be applied on CSV headers to create a
 /// [`crate::Selection`].
@@ -102,6 +107,48 @@ impl Selector {
         }
 
         Ok(selection[0])
+    }
+
+    /// Same as `selection`, except plain names (no `[nth]`, no wildcard) that
+    /// do not exist in the headers resolve to `SelectedColumn::Missing`
+    /// instead of raising an error. Every other selector behaves as usual.
+    pub fn selection_with_missing<'a, H>(&self, headers: H) -> Result<Vec<SelectedColumn>, Error>
+    where
+        H: IntoIterator<Item = &'a [u8]>,
+    {
+        if self.invert {
+            return Err(Error::new(ErrorKind::SelectionError(
+                "cannot invert a selection while allowing missing columns!".to_string(),
+            )));
+        }
+
+        let headers = headers.into_iter().collect::<Vec<_>>();
+
+        if self.selectors.is_empty() {
+            return Ok((0..headers.len()).map(SelectedColumn::Existing).collect());
+        }
+
+        let mut columns = vec![];
+
+        for sel in &self.selectors {
+            match sel {
+                // NOTE: only plain names can be missing, since we need a name
+                // for the added column. Every other selector (indices, ranges,
+                // wildcards, nth names) must resolve as usual or raise.
+                CompositeSelector::One(OneSelector::IndexedName(name, None, _))
+                    if !headers.contains(&name.as_bytes()) =>
+                {
+                    columns.push(SelectedColumn::Missing(name.clone()));
+                }
+                _ => columns.extend(
+                    sel.indices(&headers, true)?
+                        .into_iter()
+                        .map(SelectedColumn::Existing),
+                ),
+            }
+        }
+
+        Ok(columns)
     }
 
     pub fn retain_known<'a, H>(&mut self, headers: H) -> Vec<usize>
@@ -446,19 +493,26 @@ enum OneSelector {
 impl CompositeSelector {
     fn indices(&self, first_record: &[&[u8]], use_names: bool) -> Result<Vec<usize>, Error> {
         struct Map<'s> {
-            inner: BTreeMap<&'s [u8], Vec<usize>>,
+            items: Vec<(&'s [u8], Vec<usize>)>,
         }
 
         impl<'s> Map<'s> {
             fn new(first_record: &'s [&[u8]]) -> Self {
-                let mut map = BTreeMap::new();
+                let mut items: Vec<(&[u8], Vec<usize>)> = Vec::new();
 
                 for (i, name) in first_record.iter().enumerate() {
-                    let list: &mut Vec<usize> = map.entry(*name).or_default();
-                    list.push(i);
+                    if let Some(list) =
+                        items.iter_mut().find_map(
+                            |(n, list): &mut (_, _)| if n == name { Some(list) } else { None },
+                        )
+                    {
+                        list.push(i);
+                    } else {
+                        items.push((*name, vec![i]));
+                    }
                 }
 
-                Self { inner: map }
+                Self { items }
             }
 
             fn for_each<P, C>(&self, pos: isize, predicate: P, mut callback: C)
@@ -466,7 +520,7 @@ impl CompositeSelector {
                 P: Fn(&[u8]) -> bool,
                 C: FnMut(usize),
             {
-                for (name, indices) in self.inner.iter() {
+                for (name, indices) in self.items.iter() {
                     if !predicate(name) {
                         continue;
                     }

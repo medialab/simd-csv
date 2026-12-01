@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 
 use crate::buffer::BufReaderWithPosition;
 use crate::core::{CoreReader, ReadResult};
@@ -6,6 +6,7 @@ use crate::error::{self, Error, ErrorKind};
 use crate::records::{ByteRecord, ByteRecordBuilder};
 use crate::select::{Selection, Selector};
 use crate::utils::{self, trim_bom};
+use crate::writer::Writer;
 
 #[cfg(feature = "str")]
 use crate::records::StringRecord;
@@ -252,6 +253,17 @@ impl<R: Read> Reader<R> {
         self.on_first_read()?;
 
         Ok(&self.headers)
+    }
+
+    /// Write this reader's headers, using the provided [`Writer`], only if this reader
+    /// was configured to interpret the first record as a header.
+    #[inline]
+    pub fn write_headers<W: Write>(&mut self, writer: &mut Writer<W>) -> error::Result<()> {
+        if self.has_headers {
+            writer.write_byte_record(&self.headers)?;
+        }
+
+        Ok(())
     }
 
     /// Attempt to select the desired columns.

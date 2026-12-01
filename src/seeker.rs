@@ -4,6 +4,7 @@ use std::ops::Range;
 use crate::error::{self, Error, ErrorKind};
 use crate::reader::Reader;
 use crate::records::ByteRecord;
+use crate::select::{Selection, Selector};
 use crate::splitter::Splitter;
 use crate::utils::ReverseReader;
 use crate::zero_copy_reader::{ZeroCopyReader, ZeroCopyReaderBuilder};
@@ -445,11 +446,6 @@ impl<R: Read + Seek> Seeker<R> {
         let sample = &self.sample;
         let file_len = sample.stream_len;
 
-        // File is way too short
-        if self.sample.record_count < count as u64 {
-            return Ok(vec![(self.first_record_position(), file_len)]);
-        }
-
         let adjusted_file_len = file_len - self.first_record_position();
 
         // Adjusting chunks
@@ -459,6 +455,10 @@ impl<R: Read + Seek> Seeker<R> {
                     as usize,
             )
             .max(1);
+
+        if count == 1 {
+            return Ok(vec![(self.first_record_position(), file_len)]);
+        }
 
         let mut offsets = vec![self.first_record_position()];
 
@@ -480,8 +480,21 @@ impl<R: Read + Seek> Seeker<R> {
 
     /// Returns the headers of the seekable stream, or just the first record the
     /// seeker was configured thusly.
+    #[inline(always)]
     pub fn byte_headers(&self) -> &ByteRecord {
         &self.sample.headers
+    }
+
+    /// Attempt to select the desired columns.
+    pub fn select(&mut self, selector: &Selector) -> error::Result<Selection> {
+        let has_headers = self.has_headers;
+        selector.select(self.byte_headers(), has_headers)
+    }
+
+    /// Attempt to select the desired column.
+    pub fn select_one(&mut self, selector: &Selector) -> error::Result<usize> {
+        let has_headers = self.has_headers;
+        selector.select_one(self.byte_headers(), has_headers)
     }
 
     /// Attempt to read the first record of the seekable stream.

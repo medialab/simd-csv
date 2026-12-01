@@ -2,19 +2,55 @@ use std::iter::Copied;
 use std::ops::Index;
 use std::slice::Iter;
 
+use super::SelectedColumn;
+
 type IndicesIter<'a> = Copied<Iter<'a, usize>>;
 
+pub trait ContainsIndex {
+    fn contains_index(&self, index: &usize) -> bool;
+}
+
+impl ContainsIndex for usize {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self == index
+    }
+}
+
+impl ContainsIndex for &[usize] {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self.contains(index)
+    }
+}
+
+impl ContainsIndex for &Selection {
+    #[inline(always)]
+    fn contains_index(&self, index: &usize) -> bool {
+        self.contains(index)
+    }
+}
+
 /// A aligned selection of column indices.
+#[derive(Clone, Debug)]
 pub struct Selection {
     indices: Vec<usize>,
     alignment: usize,
 }
 
 impl Selection {
-    pub(crate) fn new(indices: Vec<usize>, alignment: usize) -> Self {
+    pub fn new(indices: Vec<usize>, alignment: usize) -> Self {
         debug_assert!(indices.iter().all(|i| *i < alignment));
 
         Self { indices, alignment }
+    }
+
+    /// Create an empty selection with given alignement
+    pub fn empty(alignment: usize) -> Self {
+        Self {
+            indices: Vec::new(),
+            alignment,
+        }
     }
 
     /// Create a full selection having all indices in the 0..len range.
@@ -23,8 +59,25 @@ impl Selection {
     }
 
     /// Create a full selection having all indices in the 0..len range but the given one.
-    pub fn without(i: usize, len: usize) -> Self {
-        Self::new((0..len).filter(|j| i != *j).collect(), len)
+    pub fn without<T: ContainsIndex>(indices: T, alignment: usize) -> Self {
+        Self::new(
+            (0..alignment)
+                .filter(|i| !indices.contains_index(i))
+                .collect(),
+            alignment,
+        )
+    }
+
+    /// Returns `None` if some of the given columns are missing.
+    pub fn from_selected_columns(columns: &[SelectedColumn], alignment: usize) -> Option<Self> {
+        columns
+            .iter()
+            .map(|col| match col {
+                SelectedColumn::Existing(i) => Some(*i),
+                SelectedColumn::Missing(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|indices| Self { indices, alignment })
     }
 
     /// Return a new selection that is the inverse of the current one, i.e.
@@ -78,6 +131,20 @@ impl Selection {
         });
     }
 
+    pub fn has_duplicates(&self) -> bool {
+        let mut seen = Vec::with_capacity(self.len());
+
+        for i in self.indices.iter() {
+            if !seen.contains(i) {
+                seen.push(*i);
+            } else {
+                return true;
+            }
+        }
+
+        false
+    }
+
     #[inline]
     pub fn select<'a, 'b, T: 'b + ?Sized>(
         &'a self,
@@ -92,6 +159,11 @@ impl Selection {
     #[inline(always)]
     pub fn iter(&self) -> IndicesIter<'_> {
         self.indices.iter().copied()
+    }
+
+    #[inline]
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.indices.iter_mut()
     }
 
     #[inline]
@@ -121,8 +193,33 @@ impl Selection {
     }
 
     #[inline]
+    pub fn contains(&self, index: &usize) -> bool {
+        self.indices.contains(index)
+    }
+
+    #[inline]
+    pub fn subtract<T: ContainsIndex>(&mut self, other: T) {
+        self.indices.retain(|i| !other.contains_index(i));
+    }
+
+    #[inline]
     pub fn into_inner(self) -> Vec<usize> {
         self.indices
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[usize] {
+        &self.indices
+    }
+
+    #[inline]
+    pub fn push(&mut self, index: usize) {
+        self.indices.push(index);
+    }
+
+    #[inline]
+    pub fn insert(&mut self, pos: usize, index: usize) {
+        self.indices.insert(pos, index);
     }
 }
 
@@ -133,6 +230,13 @@ impl<'a> IntoIterator for &'a Selection {
     #[inline(always)]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl Extend<usize> for Selection {
+    #[inline(always)]
+    fn extend<I: IntoIterator<Item = usize>>(&mut self, iter: I) {
+        self.indices.extend(iter);
     }
 }
 
