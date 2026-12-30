@@ -97,6 +97,44 @@ You can also find more exotic readers like:
   This can be very useful for parallelization, or more creative uses like performing binary
   search in a sorted file.
 - [`ReverseReader`], [`ReaderBuilder`]: a reader able to read a seekable CSV stream in reverse, in amortized linear time.
+- [`Peeker`], [`PeekerBuilder`]: inspect the first record without requiring a seekable input.
+
+## Peeking and selecting columns
+
+Use `peek_byte_record` to inspect the first record. After peeking, `into_reader`
+returns a stream starting **after** the header by default. Set
+`PeekerBuilder::has_headers(false)` before peeking to replay the first record
+as data instead. If you pass the remaining stream to another CSV reader,
+tell it not to skip a second header.
+
+`Selection::new` takes zero-based column indices and the width of the **input**
+record. Indices must be in bounds. `select` borrows the fields in the requested
+order, including repeated indices.
+
+```rust
+use simd_csv::{ByteRecord, Peeker, ReaderBuilder, Selection};
+
+let input = b"city,country,year\nLima,Peru,2026\n";
+let mut peeker = Peeker::from_reader(&input[..]);
+let header = peeker.peek_byte_record()?;
+let columns = Selection::new(vec![2, 0], header.len());
+
+let mut reader = ReaderBuilder::new()
+    .has_headers(false)
+    .from_reader(peeker.into_reader());
+let mut row = ByteRecord::new();
+assert!(reader.read_byte_record(&mut row)?);
+let fields: Vec<&[u8]> = columns.select(&row).collect();
+assert_eq!(fields, vec![&b"2026"[..], &b"Lima"[..]]);
+```
+
+# Cargo features
+
+No optional features are enabled by default.
+
+- `str`: enables `StringRecord` and UTF-8 validation via `simdutf8`.
+- `serde`: lets Serde deserialize a `Selector` from a selection string.
+- `binary`: exposes the `binary` module with `BinaryReader` and `BinaryWriter`.
 
 # Writers
 
